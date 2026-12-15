@@ -17,43 +17,70 @@ QueryPact is a local CLI and MCP server over stdio. It is not a chatbot, text-to
 
 Read the [security model](docs/product/02_SECURITY_MODEL.md) before connecting QueryPact to a sensitive database.
 
-## Build from source
+## Build from source on Linux
 
-Requirements: Git and the SDK selected by [`global.json`](global.json). Docker is required for migration, ephemeral-database, and Testcontainers tests. A PostgreSQL target is needed only for real-target verification.
+Linux x64 is the supported source runtime. Install Git and the .NET SDK selected by [global.json](global.json), currently SDK 10.0.302 with latest feature roll-forward. Docker is needed for migration and Testcontainers tests. This first analysis does not need Docker or PostgreSQL.
 
-```sh
+```bash
+git clone https://github.com/DOKOS-TAYOS/querypact.git
+cd querypact
+dotnet --version
 dotnet restore
-dotnet build -c Release
-dotnet run --project src/Sav.Host/Sav.Host.csproj -c Release -- --help
+dotnet build QueryPact.sln -c Release --no-restore
 ```
 
-### Platform support
+The version command should report the SDK selected by global.json. Then run the Release host from source.
 
-| Platform | Public support status |
-| --- | --- |
-| Linux x64 | Supported for running QueryPact from source |
-| Windows x64 | Source restore/build/test compatibility validated; executable runtime and binary distribution are not a supported public release surface |
-| macOS | Unverified; support is not claimed |
+## Offline first analysis
 
-There are no prebuilt downloads. On Linux x64, run commands from source with `dotnet run --project src/Sav.Host/Sav.Host.csproj -c Release -- ...` (after restore/build). Windows publish tooling is maintainer/development tooling for an unreleased binary path; see [Windows executable verification](docs/release/windows-querypact-verification.md). `WINDOWS BINARY RELEASE` and `publicReleaseGate=BLOCKED` remain unchanged.
+Use the repository's existing policy and contract fixtures. These commands do not connect to a database.
 
-## Modes and first use
-
-| Mode | Commands/tools | HMAC key |
-| --- | --- | --- |
-| `AnalyzeOnly` | `analyze`, `mcp serve`, help, version; MCP `analyze_sql` | Not required |
-| `Full` (default) | All commands and MCP tools | Required at startup |
-
-`--mode` overrides `SAV_MODE`. Full mode requires `SAV_ATTESTATION_HMAC_KEY` with a `base64:` or `hex:` prefix and at least 32 decoded bytes. Help/version do not build Full-mode services.
-
-```sh
+```bash
 export SAV_MODE=AnalyzeOnly
 export SAV_CONFIG_ROOT="$PWD/tests/fixtures"
-dotnet run --project src/Sav.Host/Sav.Host.csproj -- analyze --sql 'SELECT 1' --policy policies/valid-basic.yaml --contract contracts/valid-basic.yaml
+dotnet run --project src/Sav.Host/Sav.Host.csproj -c Release --no-build -- --mode AnalyzeOnly analyze --sql 'SELECT 1' --policy policies/valid-basic.yaml --contract contracts/valid-basic.yaml
 ```
 
-Success is redacted JSON on stdout; errors are structured JSON on stderr. See the [CLI and MCP reference](docs/CLI_REFERENCE.md) for configuration, exit behavior, YAML input, and MCP use.
+The expected result is redacted JSON with an allow decision for this simple SELECT. AnalyzeOnly parses SQL and checks policy and contract inputs. It does not open PostgreSQL, execute SQL, or create an attestation. A policy allow result is not proof of database behavior.
 
+## MCP stdio without a database
+
+Configure the MCP client to launch the built source project with absolute paths. Replace `/absolute/path/querypact` with the checkout's actual absolute path.
+
+```json
+{
+  "mcpServers": {
+    "querypact": {
+      "command": "dotnet",
+      "args": [
+        "run",
+        "--project",
+        "/absolute/path/querypact/src/Sav.Host/Sav.Host.csproj",
+        "-c",
+        "Release",
+        "--no-build",
+        "--",
+        "--mode",
+        "AnalyzeOnly",
+        "mcp",
+        "serve"
+      ],
+      "env": {
+        "SAV_MODE": "AnalyzeOnly",
+        "SAV_CONFIG_ROOT": "/absolute/path/querypact/tests/fixtures"
+      }
+    }
+  }
+}
+```
+
+The client starts the stdio process. Use its `analyze_sql` tool with `SELECT 1` and policy path `policies/valid-basic.yaml`. AnalyzeOnly exposes only analysis. Close or disconnect the MCP client to stop the server process. Do not insert shell banners or other output into stdout, which carries the protocol.
+
+## Modes and safety
+
+`AnalyzeOnly` is suitable for offline parsing and policy analysis. `Full` is a separate mode for verification workflows. It requires explicitly configured targets and an HMAC key and may access PostgreSQL. Do not set Full for this example. Keep the read-only session checks, fail-closed behavior, disclosure limits, and other security controls enabled.
+
+QueryPact runs from source on Linux x64. Windows source restore, build, and test compatibility has been validated, but Windows executable runtime and binary distribution are not supported public release surfaces. macOS support is unverified. No prebuilt binaries are distributed.
 ## Execution limits
 
 These are protective defaults, not a performance SLA. End-to-end time depends on SQL complexity, database load, Docker image availability, network latency, and PostgreSQL configuration.
